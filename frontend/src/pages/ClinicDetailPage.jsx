@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 
 const ClinicDetailPage = () => {
   const { id } = useParams();
+  console.log("Clinic ID from URL:", id);
   const navigate = useNavigate();
   const { user } = useAuth();
   const [clinic, setClinic] = useState(null);
@@ -21,14 +22,17 @@ const ClinicDetailPage = () => {
   const [replyText, setReplyText] = useState({});
   const [flagged, setFlagged] = useState({});
 
-  useEffect(() => {
+  /* useEffect(() => {
+    const isNumeric = /^\d+$/.test(id);
+    const fetchId = isNumeric ? id : clinic?.numericId;
+    if (!fetchId) return;
     const fetchClinic = async () => {
       setLoading(true);
       try {
-        const res = await fetch(`${getApiUrl()}/clinics/${id}`);
+        const res = await fetch(`${getApiUrl()}/clinics/${fetchId}`);
         if (res.ok) {
           const data = await res.json();
-          setClinic(data);
+          setClinic({ id: data.id || data._id, ...data });
         } else {
           setClinic(null);
         }
@@ -38,7 +42,24 @@ const ClinicDetailPage = () => {
       setLoading(false);
     };
     fetchClinic();
-  }, [id]);
+  }, [id]); */
+
+  useEffect(() => {
+  const fetchClinic = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch(`${getApiUrl()}/clinics/${id}`);
+      if (!res.ok) throw new Error("Clinic not found");
+      const data = await res.json();
+      setClinic(data);
+    } catch (error) {
+      setClinic(null);
+    }
+    setLoading(false);
+  };
+
+  fetchClinic();
+}, [id]);
 
   useEffect(() => {
     const fetchReviews = async () => {
@@ -156,18 +177,45 @@ const ClinicDetailPage = () => {
     } catch {}
   };
 
-  const handleToggleFavorite = async () => {
-    if (!user?.token) return;
+    const handleToggleFavorite = async () => {
+    if (!user?.token) {
+      console.warn('User not logged in, cannot toggle favorite');
+      return;
+    }
+
+    console.log(`Toggling favorite for clinic ${id} (currently isFavorite=${isFavorite})`);
+
     try {
-      const res = await fetchWithAuth(`${getApiUrl()}/user/favorites`, {
-        method: isFavorite ? 'DELETE' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ clinicId: id })
-      });
-      if (res.ok) {
-        setIsFavorite(!isFavorite);
+      if (isFavorite) {
+        // Use query param for DELETE to avoid issues with DELETE bodies being omitted
+        const res = await fetchWithAuth(`${getApiUrl()}/user/favorites?clinicId=${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          // include content-type only if sending a body; not needed here
+        });
+        console.log('DELETE /user/favorites response:', res.status, res.statusText);
+        if (res.ok) {
+          setIsFavorite(false);
+        } else {
+          const text = await res.text().catch(() => null);
+          console.error('Failed to remove favorite:', res.status, text);
+        }
+      } else {
+        const res = await fetchWithAuth(`${getApiUrl()}/user/favorites`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clinicId: id })
+        });
+        console.log('POST /user/favorites response:', res.status, res.statusText);
+        if (res.ok) {
+          setIsFavorite(true);
+        } else {
+          const text = await res.text().catch(() => null);
+          console.error('Failed to add favorite:', res.status, text);
+        }
       }
-    } catch {}
+    } catch (err) {
+      console.error('Error toggling favorite:', err);
+    }
   };
 
   // Render stars for rating
@@ -184,6 +232,21 @@ const ClinicDetailPage = () => {
       </span>
     );
   };
+
+  // Recently viewed clinics in localStorage
+  useEffect(() => {
+    if (!clinic || !clinic.id) return;
+
+    const existingViews = JSON.parse(localStorage.getItem("recentViews")) || [];
+
+    // Remove if already exists
+    const filteredViews = existingViews.filter(c => c.id !== clinic.id);
+
+    // Add current clinic on top
+    const updatedViews = [clinic, ...filteredViews].slice(0, 10); // ✅ Keep only latest 10
+
+    localStorage.setItem("recentViews", JSON.stringify(updatedViews));
+  }, [clinic]);
 
   if (loading) return <div className="p-8 text-center">Loading...</div>;
   if (!clinic) return <div className="p-8 text-center text-red-500">Clinic not found.</div>;

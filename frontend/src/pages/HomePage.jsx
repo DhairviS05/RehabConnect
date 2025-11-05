@@ -118,7 +118,7 @@ const HomePage = () => {
     clinicsToShow = clinicsToShow.filter(
       (c) => c.calculatedDistance !== null && c.calculatedDistance <= 20
     );
-  }
+  } 
   clinicsToShow = clinicsToShow.filter(c => c.lat && c.long);
 
   // Filters for rating, verified, operational

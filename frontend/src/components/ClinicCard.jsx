@@ -23,7 +23,7 @@ const ClinicCard = ({ clinic, selected, onClick, locked, isFavorite, onFavorite 
   return (
     <div
       className={`flex flex-col md:flex-row items-start md:items-center gap-4 p-4 rounded-xl shadow hover:shadow-lg mb-4 cursor-pointer transition border-2 ${selected ? 'border-blue-600 bg-blue-50' : 'border-slate-200 bg-white'} ${locked ? 'opacity-60 pointer-events-none' : ''}`}
-      onClick={() => navigate(`/clinic/${clinic.id}`)}
+      onClick={() => navigate(`/clinic/${clinic.numericId ?? clinic.id}`)}
       style={{ maxWidth: '100%', minWidth: 0 }}
     >
       <img
@@ -42,8 +42,17 @@ const ClinicCard = ({ clinic, selected, onClick, locked, isFavorite, onFavorite 
             )}
           </div>
           <span className="text-xs text-slate-400 font-semibold whitespace-nowrap flex-shrink-0">{clinic.distance}</span>
-          {!locked && onFavorite && (
-            <button onClick={e => { e.stopPropagation(); onFavorite(clinic); }} className="ml-2 text-red-500 hover:text-red-700" title={isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}>
+                    {!locked && onFavorite && (
+            <button
+              onClick={e => { 
+                e.stopPropagation(); 
+                const clinicId = clinic.id ?? clinic.numericId ?? clinic._id;
+                console.log('ClinicCard: favorite button clicked, clinicId=', clinicId);
+                onFavorite(clinicId); 
+              }}
+              className="ml-2 text-red-500 hover:text-red-700"
+              title={isFavorite ? 'Remove from Favorites' : 'Add to Favorites'}
+            >
               {isFavorite ? <FaHeart className="text-lg" /> : <FaRegHeart className="text-lg" />}
             </button>
           )}
