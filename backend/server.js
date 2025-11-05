@@ -2,6 +2,7 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const admin = require('firebase-admin');
+const fs = require('fs');
 const app = express();
 const PORT = process.env.PORT || 5000;
 
@@ -18,36 +19,166 @@ const serviceAccount = {
   auth_provider_x509_cert_url: 'https://www.googleapis.com/oauth2/v1/certs',
   client_x509_cert_url: process.env.FIREBASE_CLIENT_CERT_URL
 };
+let db = null;
+let firestoreAvailable = false;
+try {
+  admin.initializeApp({
+    credential: admin.credential.cert(serviceAccount)
+  });
+  db = admin.firestore();
+  // Test Firestore connection
+  db.collection('test').doc('test').get()
+    .then(() => {
+      firestoreAvailable = true;
+      console.log('Firestore initialized and tested successfully');
+    })
+    .catch((err) => {
+      console.error('Firestore test failed, falling back to local data:', err.message);
+      firestoreAvailable = false;
+      db = null;
+    });
+} catch (err) {
+  console.error('Failed to initialize Firestore, falling back to local data. Error:', err.message);
+  firestoreAvailable = false;
+  db = null;
+}
 
-admin.initializeApp({
-  credential: admin.credential.cert(serviceAccount)
-});
+// Load local clinics JSON as fallback
+let localClinics = [];
+try {
+  const clinicsPath = __dirname + '/clinics.json';
+  console.log('Attempting to load clinics from:', clinicsPath);
+  if (fs.existsSync(clinicsPath)) {
+    console.log('clinics.json exists, reading file...');
+    const raw = fs.readFileSync(clinicsPath, 'utf8');
+    localClinics = JSON.parse(raw);
+    console.log(`Successfully loaded ${localClinics.length} clinics from local file`);
+  } else {
+    console.log('clinics.json not found in', clinicsPath);
+    // Try loading from data folder
+    const dataPath = __dirname + '/data/clinics.json';
+    if (fs.existsSync(dataPath)) {
+      console.log('Found clinics.json in data folder, reading...');
+      const raw = fs.readFileSync(dataPath, 'utf8');
+      localClinics = JSON.parse(raw);
+      console.log(`Successfully loaded ${localClinics.length} clinics from data folder`);
+    }
+  }
+} catch (err) {
+  console.error('Failed to load local clinics.json fallback:', err.message);
+}
 
-const db = admin.firestore();
+// If clinics.json has few entries, try loading the large CSV dataset as fallback
+try {
+  if (localClinics.length < 50) {
+    const csvPath = __dirname + '/../clinics_for_upload_with_pincode.csv';
+    const altCsvPath = __dirname + '/..//clinics_for_upload_with_pincode.csv';
+    const resolvedCsv = require('fs').existsSync(csvPath) ? csvPath : (require('fs').existsSync(altCsvPath) ? altCsvPath : null);
+    if (resolvedCsv) {
+      console.log('Parsing clinics from CSV fallback:', resolvedCsv);
+      const rawCsv = fs.readFileSync(resolvedCsv, 'utf8');
+      // Simple CSV parser that handles quoted fields
+      const rows = rawCsv.split(/\r?\n/).filter(r => r.trim());
+      const header = rows.shift().split(/,(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)/).map(h => h.trim().replace(/^"|"$/g, ''));
+      const csvClinics = rows.map(line => {
+        const cols = line.split(/,(?=(?:[^\"]*\"[^\"]*\")*[^\"]*$)/).map(c => c.trim().replace(/^"|"$/g, ''));
+        const obj = {};
+        header.forEach((h, i) => obj[h] = cols[i] || '');
+        // Map fields to clinic shape used by frontend
+        return {
+          id: obj.id || obj.ID || '',
+          name: obj.name || obj.Name || '',
+          address: obj.address || obj.Address || '',
+          lat: obj.latitude ? parseFloat(obj.latitude) : (obj.lat ? parseFloat(obj.lat) : ''),
+          long: obj.longitude ? parseFloat(obj.longitude) : (obj.long ? parseFloat(obj.long) : ''),
+          pincode: obj.pincode || obj.Pin || '',
+          phone: obj.phone || obj.Phone || '',
+          rating: obj.rating ? parseFloat(obj.rating) : null,
+          website: obj.site || obj.website || '',
+          timings: obj.timings || '',
+          noOfReviews: obj.noOfReviews ? parseInt(obj.noOfReviews) : (obj.noOfReviews || 0),
+          gmapLink: obj.gMapLink || obj.gmapLink || ''
+        };
+      });
+      // Merge, avoiding duplicates by name+address
+      const existingKeys = new Set(localClinics.map(c => (c.name + '||' + (c.address || '')).toLowerCase()));
+      for (const c of csvClinics) {
+        const key = (c.name + '||' + (c.address || '')).toLowerCase();
+        if (!existingKeys.has(key)) {
+          localClinics.push(c);
+          existingKeys.add(key);
+        }
+      }
+      console.log(`After CSV merge, localClinics count = ${localClinics.length}`);
+    } else {
+      console.log('No CSV fallback file found at expected locations');
+    }
+  }
+} catch (err) {
+  console.error('Failed to parse clinics CSV fallback:', err && err.message ? err.message : err);
+}
 
-const allowedOrigins = [
+/* const allowedOrigins = [
   'https://rehab-connect-pi.vercel.app',
   'http://localhost:3000'
 ];
 app.use(cors({
-  origin: allowedOrigins,
-  credentials: true
+  origin: function(origin, callback) {
+    // allow requests with no origin (like mobile apps or curl requests)
+    if(!origin) return callback(null, true);
+    if(allowedOrigins.indexOf(origin) === -1){
+      return callback(null, false);
+    }
+    return callback(null, true);
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
+})); */
+
+const allowedOrigins = ['http://localhost:3000'];
+
+app.use(cors({
+  origin: function(origin, callback) {
+    if (!origin) return callback(null, true);
+
+    // ✅ Allow any Vercel domain for this project
+    const vercelRegex = /^https:\/\/rehabconnect.*\.vercel\.app$/;
+
+    if (vercelRegex.test(origin) || allowedOrigins.includes(origin)) {
+      return callback(null, true);
+    }
+
+    console.log('❌ BLOCKED ORIGIN:', origin);
+    return callback(new Error('Not allowed by CORS'));
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
 }));
 app.use(express.json({ limit: '10mb' }));
 
-// Middleware to verify Firebase Auth token (for normal user/admin auth)
 const verifyFirebaseToken = async (req, res, next) => {
   try {
-    const token = req.headers.authorization?.split('Bearer ')[1];
-    if (!token) {
-      return res.status(401).json({ error: 'No token provided' });
-    }
-    const decodedToken = await admin.auth().verifyIdToken(token);
-    req.user = decodedToken;
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer '))
+      return res.status(401).json({ error: 'Missing or invalid Authorization header' });
+
+    const idToken = authHeader.split(' ')[1];
+
+    // Proper Firebase token verification
+    const decoded = await admin.auth().verifyIdToken(idToken, true);
+
+    req.user = {
+      uid: decoded.uid,
+      email: decoded.email,
+      verified: decoded.email_verified,
+    };
+
     next();
   } catch (error) {
-    console.error('Firebase token verification failed:', error);
-    return res.status(401).json({ error: 'Invalid token', details: error.message });
+    console.error("Token verification failed:", error?.message || error);
+    return res.status(401).json({ error: "Invalid token" });
   }
 };
 
@@ -102,28 +233,102 @@ app.post('/api/auth/verify', verifyFirebaseToken, async (req, res) => {
 });
 
 // Public route - Get all clinics
+// Test endpoint to verify API is working
+app.get('/api/test', (req, res) => {
+  res.json({ status: 'ok', message: 'API is working' });
+});
+
+function matchesPlace(clinic, place) {
+  if (!place) return true; 
+  const lowerPlace = place.toLowerCase().trim();
+  if (clinic.location && clinic.location.toLowerCase() === lowerPlace) return true;
+  if (clinic.pincode && clinic.pincode.toLowerCase() === lowerPlace) return true;
+  if (clinic.address) {
+    const parts = clinic.address.toLowerCase().split(/[, ]+/);
+    if (parts.includes(lowerPlace)) return true;
+  }
+  return false;
+}
+
 app.get('/api/clinics', async (req, res) => {
+  const { place } = req.query;
+
   try {
-    const clinicsSnapshot = await db.collection('clinics').get();
-    const clinics = [];
-    clinicsSnapshot.forEach(doc => {
-      clinics.push({ id: doc.id, ...doc.data() });
-    });
-    res.json(clinics);
+    let clinics = [];
+
+    if (!firestoreAvailable || !db) {
+      // Local JSON fallback
+      clinics = localClinics;
+    } else {
+      // Firestore
+      const clinicsSnapshot = await db.collection('clinics').get();
+      clinicsSnapshot.forEach(doc => clinics.push({ id: doc.id, ...doc.data() }));
+    }
+
+    // Filter by place
+    if (place) {
+      clinics = clinics.filter(c => matchesPlace(c, place));
+    }
+
+    // Sort clinics: regular first, then premium
+    clinics.sort((a, b) => {
+  const isPremium = (clinic) => {
+    const verified = clinic.verified === true;
+    const highRating = clinic.rating && parseFloat(clinic.rating) >= 4.5;
+    const manyReviews = clinic.noOfReviews && parseInt(clinic.noOfReviews) > 50;
+    const explicitPremium = clinic.isPremium === true || clinic.featured === true || clinic.type === 'premium';
+    return explicitPremium || (verified && highRating && manyReviews);
+  };
+
+  const aPremium = isPremium(a);
+  const bPremium = isPremium(b);
+
+  // Regular first
+  if (aPremium && !bPremium) return 1;
+  if (!aPremium && bPremium) return -1;
+
+  // Within same type, sort by rating descending
+  const aRating = a.rating ? parseFloat(a.rating) : 0;
+  const bRating = b.rating ? parseFloat(b.rating) : 0;
+  return bRating - aRating;
+});
+
+res.json(clinics);
+
   } catch (error) {
-    res.status(500).json({ error: 'Failed to fetch clinics' });
+    console.error('Error in /api/clinics:', error);
+    res.json([]);
   }
 });
 
 // Public route - Get single clinic details (no auth)
+// FALLBACK: uses localClinics when Firestore is unavailable
 app.get('/api/clinics/:id', async (req, res) => {
   try {
-    const clinicDoc = await db.collection('clinics').doc(req.params.id).get();
+    const reqId = req.params.id;
+    // If Firestore is not available, return clinic from localClinics
+    if (!firestoreAvailable || !db) {
+      console.log('Firestore unavailable — searching localClinics for id:', reqId);
+      const clinic = localClinics.find(c =>
+        String(c.id) === String(reqId) ||
+        String(c.numericId) === String(reqId) ||
+        (c._id && String(c._id) === String(reqId))
+      );
+      if (!clinic) {
+        console.log('Clinic not found in localClinics for id:', reqId);
+        return res.status(404).json({ error: 'Clinic not found' });
+      }
+      return res.json(clinic);
+    }
+
+    // Normal Firestore flow
+    const clinicDoc = await db.collection('clinics').doc(reqId).get();
     if (!clinicDoc.exists) {
       return res.status(404).json({ error: 'Clinic not found' });
     }
     res.json({ id: clinicDoc.id, ...clinicDoc.data() });
   } catch (error) {
+    console.error('Error in /api/clinics/:id:', error && error.message ? error.message : error);
     res.status(500).json({ error: 'Failed to fetch clinic' });
   }
 });
@@ -445,42 +650,52 @@ app.put('/api/user/profile', verifyFirebaseToken, async (req, res) => {
   }
 });
 
-// User favorites endpoints
+// Get user favorites
 app.get('/api/user/favorites', verifyFirebaseToken, async (req, res) => {
   try {
     const favSnap = await db.collection('users').doc(req.user.uid).collection('favorites').get();
-    const favs = [];
-    for (const docFav of favSnap.docs) {
-      const favData = docFav.data();
-      const clinicDoc = await db.collection('clinics').doc(favData.clinicId).get();
-      if (clinicDoc.exists) {
-        favs.push({ id: clinicDoc.id, ...clinicDoc.data() });
-      }
-    }
+    const clinicIds = favSnap.docs.map(doc => doc.data().clinicId);
+
+    if (clinicIds.length === 0) return res.json([]);
+
+    // Fetch all clinics in one go
+    const clinicsSnap = await db.collection('clinics').where('__name__', 'in', clinicIds).get();
+    const favs = clinicsSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+
     res.json(favs);
   } catch (error) {
+    console.error(error);
     res.status(500).json({ error: 'Failed to fetch favorites' });
   }
 });
 
+// Add a favorite
 app.post('/api/user/favorites', verifyFirebaseToken, async (req, res) => {
   try {
     const { clinicId } = req.body;
     if (!clinicId) return res.status(400).json({ error: 'clinicId required' });
+
     await db.collection('users').doc(req.user.uid).collection('favorites').doc(clinicId).set({ clinicId });
     res.json({ success: true });
   } catch (error) {
+    console.error(error);
     res.status(500).json({ error: 'Failed to add favorite' });
   }
 });
 
+// Remove a favorite
 app.delete('/api/user/favorites', verifyFirebaseToken, async (req, res) => {
   try {
-    const { clinicId } = req.body;
+    // Accept clinicId from body OR query OR params to be flexible
+    const clinicId = (req.body && req.body.clinicId) || req.query?.clinicId || req.params?.clinicId;
     if (!clinicId) return res.status(400).json({ error: 'clinicId required' });
+
+    console.log(`Removing favorite for user ${req.user?.uid} clinicId=${clinicId}`);
+
     await db.collection('users').doc(req.user.uid).collection('favorites').doc(clinicId).delete();
     res.json({ success: true });
   } catch (error) {
+    console.error('Failed to remove favorite:', error && error.message ? error.message : error);
     res.status(500).json({ error: 'Failed to remove favorite' });
   }
 });
@@ -550,11 +765,16 @@ app.post('/api/admin/login', async (req, res) => {
 // User notifications endpoints
 app.get('/api/user/notifications', verifyFirebaseToken, async (req, res) => {
   try {
+    if (!firestoreAvailable) {
+      // Firestore not available — return empty notifications list instead of 500
+      return res.json([]);
+    }
     const snap = await db.collection('users').doc(req.user.uid).collection('notifications').orderBy('createdAt', 'desc').get();
     const notifications = [];
     snap.forEach(doc => notifications.push({ id: doc.id, ...doc.data() }));
     res.json(notifications);
   } catch (error) {
+    console.error('Error in /api/user/notifications:', error);
     res.status(500).json({ error: 'Failed to fetch notifications' });
   }
 });
@@ -568,5 +788,7 @@ app.post('/api/user/notifications/:notificationId/read', verifyFirebaseToken, as
     res.status(500).json({ error: 'Failed to mark notification as read' });
   }
 });
+
+app.options('*', cors());
 
 app.listen(PORT, () => console.log(`Backend running on http://localhost:${PORT}`)); 
