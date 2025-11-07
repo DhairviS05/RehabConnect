@@ -238,7 +238,7 @@ app.get('/api/test', (req, res) => {
   res.json({ status: 'ok', message: 'API is working' });
 });
 
-function matchesPlace(clinic, place) {
+/* function matchesPlace(clinic, place) {
   if (!place) return true; 
   const lowerPlace = place.toLowerCase().trim();
   if (clinic.location && clinic.location.toLowerCase() === lowerPlace) return true;
@@ -248,7 +248,7 @@ function matchesPlace(clinic, place) {
     if (parts.includes(lowerPlace)) return true;
   }
   return false;
-}
+} */
 
 app.get('/api/clinics', async (req, res) => {
   const { place } = req.query;
@@ -264,28 +264,33 @@ app.get('/api/clinics', async (req, res) => {
       const clinicsSnapshot = await db.collection('clinics').get();
       clinicsSnapshot.forEach(doc => clinics.push({ id: doc.id, ...doc.data() }));
     }
-
-    // Filter by place
-    if (place) {
-      clinics = clinics.filter(c => matchesPlace(c, place));
-    }
-
+    console.log("🔥 Clinics in database:", clinics.map(c => c.location));
+    console.log("🔍 Search query:", place);
+    // Filter by place (partial + flexible match)
+if (place) {
+  const normalized = place.toLowerCase().trim();
+  clinics = clinics.filter(c => {
+    const loc = c.location?.toLowerCase() || "";
+    return loc.includes(normalized); // ✅ partial match (better UX)
+  });
+}
+console.log("✅ Clinics after filtering:", clinics.length);
     // Sort clinics: regular first, then premium
     clinics.sort((a, b) => {
-  const isPremium = (clinic) => {
-    const verified = clinic.verified === true;
-    const highRating = clinic.rating && parseFloat(clinic.rating) >= 4.5;
-    const manyReviews = clinic.noOfReviews && parseInt(clinic.noOfReviews) > 50;
-    const explicitPremium = clinic.isPremium === true || clinic.featured === true || clinic.type === 'premium';
-    return explicitPremium || (verified && highRating && manyReviews);
+      const isPremium = (clinic) => {
+      const verified = clinic.verified === true;
+      const highRating = clinic.rating && parseFloat(clinic.rating) >= 4.5;
+      const manyReviews = clinic.noOfReviews && parseInt(clinic.noOfReviews) > 50;
+      const explicitPremium = clinic.isPremium === true || clinic.featured === true || clinic.type === 'premium';
+      return explicitPremium || (verified && highRating && manyReviews);
   };
 
   const aPremium = isPremium(a);
   const bPremium = isPremium(b);
 
-  // Regular first
-  if (aPremium && !bPremium) return 1;
-  if (!aPremium && bPremium) return -1;
+  // Premium goes after regular
+  if (!aPremium && bPremium) return 1;
+  if (aPremium && !bPremium) return -1;
 
   // Within same type, sort by rating descending
   const aRating = a.rating ? parseFloat(a.rating) : 0;

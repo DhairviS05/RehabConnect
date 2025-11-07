@@ -39,19 +39,29 @@ const HomePage = () => {
   const [recentClinics, setRecentClinics] = useState([]);
 
   // Fetch clinics from backend
-  useEffect(() => {
-    setLoading(true);
-    fetchClinics()
-      .then(data => {
-        setClinicsData(data);
-        setSelectedClinicId(null);
-        setLoading(false);
-      })
-      .catch(() => {
-        setError("Failed to load clinics from backend.");
-        setLoading(false);
-      });
-  }, []);
+useEffect(() => {
+  setLoading(true);
+
+  fetchClinics(search)
+    .then(data => {
+      setClinicsData(data);
+      setSelectedClinicId(null);
+      setLoading(false);
+
+      // ✅ Center map on first clinic result
+      if (data.length > 0 && window.myMap) {
+        const first = data[0];
+        window.myMap.setView([first.latitude, first.longitude], 12);
+        setLocationError(""); // Clear any location error
+      } else {
+        setLocationError("No clinics found in this area.");
+      }
+    })
+    .catch(() => {
+      setError("Failed to load clinics from backend.");
+      setLoading(false);
+    });
+}, [search]);
 
   // centering on user's location
   useEffect(() => {
@@ -69,7 +79,7 @@ const HomePage = () => {
   }, []);
 
   // centering map on searched city
-  useEffect(() => {
+  /* useEffect(() => {
     if (search) {
       fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(search)}`)
         .then(res => res.json())
@@ -86,7 +96,7 @@ const HomePage = () => {
           setLocationError("Location service is currently unavailable. Please try again later.");
         });
     }
-  }, [search]);
+  }, [search]); */
 
   
   // Fuzzy search
@@ -275,26 +285,26 @@ useEffect(() => {
                 {visibleClinics.length} Results
               </div>
               {/* Recently Viewed Section */}
-              {recentViews.length > 0 && (
-                <div className="mb-4">
-                  <h3 className="font-semibold text-slate-700 mb-2">Recently Viewed</h3>
-                  <div className="space-y-2">
-                    {recentViews.map((clinic) => (
-                      <div key={clinic.id}>
-                        <ClinicCard
-                          clinic={clinic}
-                          selected={false}
-                          onClick={() => {
-                            setSelectedClinicId(clinic.id);
-                            if (isMobile) setShowDropdownMap(true);
-                            navigate(`/clinic/${clinic.id}`);
-                          }}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+{recentViews.length > 0 && search.trim() === "" && (
+  <div className="mb-4">
+    <h3 className="font-semibold text-slate-700 mb-2">Recently Viewed</h3>
+    <div className="space-y-2">
+      {recentViews.map((clinic) => (
+        <div key={clinic.id}>
+          <ClinicCard
+            clinic={clinic}
+            selected={false}
+            onClick={() => {
+              setSelectedClinicId(clinic.id);
+              if (isMobile) setShowDropdownMap(true);
+              navigate(`/clinic/${clinic.id}`);
+            }}
+          />
+        </div>
+      ))}
+    </div>
+  </div>
+)}
               {clinicsToShow.length === 0 && (
                 <div className="text-center text-slate-400 py-8">No clinics found. Try increasing your search area or removing some filters.</div>
               )}

@@ -120,3 +120,4 @@ frontend/.eslintcache
 # Temporary files
 tmp/
 temp/
+.vercel

@@ -102,20 +102,44 @@ const ClinicMap = ({ clinics, selectedClinicId, onMarkerClick, blurredClinicIds 
 
   // Locate user and center map
   const handleLocate = () => {
-    if (!navigator.geolocation) return;
-    setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setUserLocation({ lat: pos.coords.latitude, lng: pos.coords.longitude });
-        if (mapRef.current) {
-          mapRef.current.setView([pos.coords.latitude, pos.coords.longitude], 14, { animate: true });
-        }
-        setLocating(false);
-      },
-      () => setLocating(false),
-      { enableHighAccuracy: true }
-    );
-  };
+  console.log("Locate button clicked ");
+
+  if (!navigator.geolocation) {
+    console.log("Geolocation NOT supported ");
+    return;
+  }
+
+  console.log("Requesting location…");
+
+  setLocating(true);
+
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      console.log("Location received ", pos.coords);
+
+      setUserLocation({
+        lat: pos.coords.latitude,
+        long: pos.coords.longitude,
+      });
+
+      if (mapRef.current) {
+        console.log("Map ref OK – recentering...");
+        mapRef.current.setView(
+          [pos.coords.latitude, pos.coords.longitude],
+          14,
+          { animate: true }
+        );
+      }
+
+      setLocating(false);
+    },
+    (err) => {
+      console.log("Location ERROR", err);
+      setLocating(false);
+    },
+    { enableHighAccuracy: true }
+  );
+};
 
   // Get map instance
   function SetMapRef() {
@@ -153,7 +177,7 @@ const ClinicMap = ({ clinics, selectedClinicId, onMarkerClick, blurredClinicIds 
     });
     // Add user location marker if set
     if (userLocation) {
-      L.marker([userLocation.lat, userLocation.lng], { icon: blueIcon })
+      L.marker([userLocation.lat, userLocation.long], { icon: blueIcon })
         .addTo(mapRef.current)
         .bindPopup("You are here");
     }

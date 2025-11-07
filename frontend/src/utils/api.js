@@ -11,7 +11,7 @@ export function getApiUrl() {
 
 // ✅ UPDATED — allows search/location query
 export async function fetchClinics(location = "") {
-  const url = `${getApiUrl()}/clinics?location=${encodeURIComponent(location)}`;
+  const url = `${getApiUrl()}/clinics?place=${encodeURIComponent(location)}`;
   console.debug('Fetching clinics from:', url);
 
   let token = null;
