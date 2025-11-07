@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
 import { getDistance } from "geolib";
 import Fuse from "fuse.js";
 import ClinicCard from "../components/ClinicCard";
@@ -21,6 +22,7 @@ const fuseOptions = {
 };
 
 const HomePage = () => {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const [clinicsData, setClinicsData] = useState([]);
   const [selectedClinicId, setSelectedClinicId] = useState(null);
@@ -33,6 +35,8 @@ const HomePage = () => {
   const [locationError, setLocationError] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [recentViews, setRecentViews] = useState([]);
+  const [recentClinics, setRecentClinics] = useState([]);
 
   // Fetch clinics from backend
   useEffect(() => {
@@ -179,20 +183,47 @@ const HomePage = () => {
     return a.calculatedDistance - b.calculatedDistance;
   });
 
+  const fetchHistory = async () => {
+  if (!user?.token) return;
+
+  try {
+    const response = await fetch(`${getApiUrl()}/user/history`, {
+      headers: { 'Authorization': `Bearer ${user.token}` }
+    });
+
+    if (response.ok) {
+      const data = await response.json();
+      setRecentClinics(data); // ✅ updates UI
+    }
+  } catch (err) {
+    console.error("History fetch failed", err);
+  }
+};
+
+  useEffect(() => {
+  const stored = JSON.parse(localStorage.getItem("recentViews")) || [];
+  setRecentViews(stored);
+}, []);
+
   // Track browsing history
   useEffect(() => {
-    if (user && selectedClinicId) {
-      // Save to backend
-      fetch(`${getApiUrl()}/user/history`, {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${user.token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ clinicId: selectedClinicId })
-      }).catch(console.error);
-    }
-  }, [selectedClinicId, user]);
+  if (user && selectedClinicId) {
+    fetch(`${getApiUrl()}/user/history`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${user.token}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({ clinicId: selectedClinicId })
+    })
+    .then(() => fetchHistory()) // ✅ update sidebar after saving
+    .catch(console.error);
+  }
+}, [selectedClinicId, user]);
+
+useEffect(() => {
+  if (user?.token) fetchHistory();
+}, [user]);
 
   const handleClearFilters = () => {
     setSearch("");
@@ -243,6 +274,27 @@ const HomePage = () => {
               <div className="text-xs text-slate-500 mb-2 font-medium">
                 {visibleClinics.length} Results
               </div>
+              {/* Recently Viewed Section */}
+              {recentViews.length > 0 && (
+                <div className="mb-4">
+                  <h3 className="font-semibold text-slate-700 mb-2">Recently Viewed</h3>
+                  <div className="space-y-2">
+                    {recentViews.map((clinic) => (
+                      <div key={clinic.id}>
+                        <ClinicCard
+                          clinic={clinic}
+                          selected={false}
+                          onClick={() => {
+                            setSelectedClinicId(clinic.id);
+                            if (isMobile) setShowDropdownMap(true);
+                            navigate(`/clinic/${clinic.id}`);
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               {clinicsToShow.length === 0 && (
                 <div className="text-center text-slate-400 py-8">No clinics found. Try increasing your search area or removing some filters.</div>
               )}
