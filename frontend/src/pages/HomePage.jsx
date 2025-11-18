@@ -16,7 +16,20 @@ function getUnique(arr, key) {
 
 
 const fuseOptions = {
-  keys: ["name", "address", "pincode", "phone", "city", "status", "timings", "gmapLink", "website"],
+  keys: [
+    "name",
+    "address",
+    "pincode",
+    "phone",
+    "location",   // <-- critical for city match!
+    "district",   // <-- add if exists in data
+    "area",       // <-- add if exists in data
+    "city",       // <-- add if exists in data
+    "status",
+    "timings",
+    "gmapLink",
+    "website"
+  ],
   threshold: 0.3,
   includeScore: true,
 };
@@ -44,16 +57,20 @@ useEffect(() => {
 
   fetchClinics(search)
     .then(data => {
+      console.log("Clinics received for ", search, ":", data);
       setClinicsData(data);
       setSelectedClinicId(null);
       setLoading(false);
 
       // ✅ Center map on first clinic result
-      if (data.length > 0 && window.myMap) {
-        const first = data[0];
-        window.myMap.setView([first.latitude, first.longitude], 12);
-        setLocationError(""); // Clear any location error
-      } else {
+      if (data.length > 0) {
+        setLocationError(""); // Always clear if clinics found!
+        if (window.myMap) {
+          const first = data[0];
+          window.myMap.setView([first.latitude, first.longitude], 12);
+        }
+      } 
+      else {
         setLocationError("No clinics found in this area.");
       }
     })
@@ -100,12 +117,15 @@ useEffect(() => {
 
   
   // Fuzzy search
-  const fuse = useMemo(() => new Fuse(clinicsData, fuseOptions), [clinicsData]);
+  /* const fuse = useMemo(() => new Fuse(clinicsData, fuseOptions), [clinicsData]);
   let filteredClinics = clinicsData;
   if (search.trim()) {
     const fuseResults = fuse.search(search.trim());
     filteredClinics = fuseResults.map(r => r.item);
-  }
+  } */
+
+    let filteredClinics = clinicsData;
+    console.log('Filtered clinics after fuzzy (or unfiltered):', filteredClinics);
 
   // Calculate distance for each clinic
   const clinicsWithDistance = filteredClinics.map((clinic) => {
@@ -118,40 +138,51 @@ useEffect(() => {
     }
     return { ...clinic, calculatedDistance: dist };
   });
+  console.log('With distance:', clinicsWithDistance);
 
   // Filter by pincode if entered in search
   let clinicsToShow = clinicsWithDistance;
+  console.log('Initial clinicsToShow:', clinicsToShow);
   const pincodeMatch = search.trim().match(/\b\d{6}\b/);
   if (pincodeMatch) {
     clinicsToShow = clinicsToShow.filter(c => c.pincode === pincodeMatch[0]);
+    console.log('clinicsToShow after pincode filter:', clinicsToShow);
   } else if (userLocation && distance) {
     clinicsToShow = clinicsToShow.filter(
       (c) => c.calculatedDistance !== null && c.calculatedDistance <= parseFloat(distance)
     );
-  } else if (userLocation) {
+    console.log('clinicsToShow after distance filter:', clinicsToShow);
+  } /* else if (userLocation) {
     clinicsToShow = clinicsToShow.filter(
       (c) => c.calculatedDistance !== null && c.calculatedDistance <= 20
     );
-  } 
-  clinicsToShow = clinicsToShow.filter(c => c.lat && c.long);
+    console.log('clinicsToShow after default distance filter (20km):', clinicsToShow);
+  } */ 
+  // clinicsToShow = clinicsToShow.filter(c => c.lat && c.long);
+  clinicsToShow = clinicsToShow.filter(c => (
+  typeof c.lat === 'number' && !isNaN(c.lat) &&
+  typeof c.long === 'number' && !isNaN(c.long)
+));
+// Or, for debugging, comment this line out completely to see all clinics!
 
   // Filters for rating, verified, operational
   const [minRating, setMinRating] = useState(0);
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [operationalOnly, setOperationalOnly] = useState(false);
-  clinicsToShow = clinicsToShow.filter(clinic => {
-    const matchesRating = !minRating || (clinic.rating && clinic.rating >= minRating);
-    const matchesVerified = !verifiedOnly || clinic.verified;
-    const matchesOperational = !operationalOnly || (clinic.status && clinic.status.toLowerCase() === 'operational');
-    return matchesRating && matchesVerified && matchesOperational;
-  });
 
-  // Filter by surgeon and service
-  clinicsToShow = clinicsToShow.filter((clinic) => {
-    const matchesSurgeon = !surgeon || clinic.surgeon === surgeon;
-    const matchesService = !service || (clinic.services && clinic.services.includes(service));
-    return matchesSurgeon && matchesService;
-  });
+  clinicsToShow = clinicsToShow.filter(clinic => {
+  const matchesRating = !minRating || (clinic.rating != null && clinic.rating >= minRating);
+  const matchesVerified = !verifiedOnly || clinic.verified === true;
+  const matchesOperational = !operationalOnly
+    || (clinic.status && clinic.status.toLowerCase() === 'operational');
+  return matchesRating && matchesVerified && matchesOperational;
+});
+  clinicsToShow = clinicsToShow.filter(clinic => {
+  const matchesSurgeon = !surgeon || (clinic.surgeon && clinic.surgeon === surgeon);
+  const matchesService = !service
+    || (Array.isArray(clinic.services) && clinic.services.includes(service));
+  return matchesSurgeon && matchesService;
+});
 
   // Sort by calculated distance (ascending)
   clinicsToShow = clinicsToShow.sort((a, b) => {
@@ -159,23 +190,28 @@ useEffect(() => {
     if (b.calculatedDistance == null) return -1;
     return a.calculatedDistance - b.calculatedDistance;
   });
+  console.log(clinicsToShow)
 
   // Show the 5 farthest clinics (by distance), blur the rest
   let visibleClinics = [];
-  let blurredClinics = [];
-  if (clinicsToShow.length <= 5) {
-    visibleClinics = clinicsToShow;
-    blurredClinics = [];
-  } else {
-    // Sort by distance descending (farthest first)
-    const sortedByFarthest = [...clinicsToShow].sort((a, b) => {
-      if (a.calculatedDistance == null) return 1;
-      if (b.calculatedDistance == null) return -1;
-      return b.calculatedDistance - a.calculatedDistance;
-    });
-    visibleClinics = sortedByFarthest.slice(0, 5).sort((a, b) => a.calculatedDistance - b.calculatedDistance);
-    blurredClinics = sortedByFarthest.slice(5).sort((a, b) => a.calculatedDistance - b.calculatedDistance);
-  }
+let blurredClinics = [];
+
+// You want to show the closest clinics clearly, then blur the rest.
+if (clinicsToShow.length <= 5) {
+  visibleClinics = clinicsToShow;
+  blurredClinics = [];
+} else {
+  // Sort by ascending distance (closest first)
+  const sortedByClosest = [...clinicsToShow].sort((a, b) => {
+    if (a.calculatedDistance == null) return 1;
+    if (b.calculatedDistance == null) return -1;
+    return a.calculatedDistance - b.calculatedDistance;
+  });
+  // Take the FIRST 5 as visible
+  visibleClinics = sortedByClosest.slice(0, 5);
+  // The rest are blurred
+  blurredClinics = sortedByClosest.slice(5);
+}
   const blurredClinicIds = blurredClinics.map(c => c.id);
   // Only show non-blurred clinics on the map
   const clinicsForMap = visibleClinics;
@@ -246,139 +282,157 @@ useEffect(() => {
   const [showDropdownMap, setShowDropdownMap] = useState(false);
   const [showMobileMap, setShowMobileMap] = useState(false);
 
+  console.log("Clinic sample from API response:", clinicsData[0]);
+
   return (
+  <>
+    <Header />
+    <main className="flex flex-col h-screen min-h-0 bg-slate-50 overflow-hidden">
+      <div className="flex flex-col md:flex-row h-full max-w-7xl mx-auto w-full p-2 md:p-6 overflow-hidden min-h-0">
+        {/* Left: List & Filters */}
+        <div className="bg-white rounded-lg shadow-md w-full md:w-2/5 max-w-lg flex flex-col z-20 min-h-0 overflow-hidden md:h-[600px]" style={{height: 'auto'}}>
+          <div className="overflow-x-auto">
+            <Filters
+              search={search}
+              setSearch={setSearch}
+              distance={distance}
+              setDistance={setDistance}
+              surgeon={surgeon}
+              setSurgeon={setSurgeon}
+              service={service}
+              setService={setService}
+              surgeons={surgeons}
+              services={services}
+              distances={distanceOptions}
+              onClear={handleClearFilters}
+              minRating={minRating}
+              setMinRating={setMinRating}
+              verifiedOnly={verifiedOnly}
+              setVerifiedOnly={setVerifiedOnly}
+              operationalOnly={operationalOnly}
+              setOperationalOnly={setOperationalOnly}
+            />
+          </div>
+          <div className="flex-1 overflow-y-auto px-2 pb-4 min-h-0">
+  {/* Error message (e.g. for location error) */}
+  {locationError && (
+    <div className="text-center text-red-500 py-2 font-medium">
+      {locationError}
+    </div>
+  )}
+
+  {/* Results count */}
+  <div className="text-xs text-slate-500 mb-2 font-medium">
+    {visibleClinics.length + blurredClinics.length} Results
+  </div>
+
+  {/* --- Recently Viewed Section --- */}
+  {recentViews.length > 0 && search.trim() === "" && (
+    <div className="mb-4">
+      <h3 className="font-semibold text-slate-700 mb-2">Recently Viewed</h3>
+      <div className="space-y-2">
+        {recentViews.map((clinic) => (
+          <div key={clinic.id}>
+            <ClinicCard
+              clinic={clinic}
+              selected={false}
+              onClick={() => {
+                setSelectedClinicId(clinic.id);
+                console.log('Selected clinic:', clinic.id);
+                if (isMobile) setShowDropdownMap(true);
+                navigate(`/clinic/${clinic.id}`);
+              }}
+            />
+          </div>
+        ))}
+      </div>
+    </div>
+  )}
+
+  {/* --- Visible Clinics --- */}
+  {visibleClinics.map((clinic) => (
+    console.log('Rendered clinic:', clinic.id, clinic._id, clinic.numericId, clinic.name),
+    <div key={clinic.id}>
+      <ClinicCard
+        clinic={{ ...clinic, distance: clinic.calculatedDistance != null ? `${clinic.calculatedDistance.toFixed(2)} KM` : "-" }}
+        selected={clinic.id === selectedClinicId}
+        onClick={() => {
+          setSelectedClinicId(clinic.id);
+          if (isMobile) setShowDropdownMap(true);
+        }}
+        locked={false}
+      />
+      {/* Dropdown map for mobile */}
+      {isMobile && showDropdownMap && clinic.id === selectedClinicId && (
+        <div className="transition-all duration-300 overflow-hidden rounded-lg border shadow mt-2" style={{ maxHeight: '350px' }}>
+          <ClinicMap
+            clinics={[clinic]}
+            selectedClinicId={clinic.id}
+            onMarkerClick={() => {}}
+            blurredClinicIds={[]}
+          />
+        </div>
+      )}
+    </div>
+  ))}
+
+  {/* --- Blurred Clinics --- */}
+  {blurredClinics.length > 0 && (
     <>
-      <Header />
-      <main className="flex flex-col h-screen min-h-0 bg-slate-50 overflow-hidden">
-        <div className="flex flex-col md:flex-row h-full max-w-7xl mx-auto w-full p-2 md:p-6 overflow-hidden min-h-0">
-          {/* Left: List & Filters */}
-          <div className="bg-white rounded-lg shadow-md w-full md:w-2/5 max-w-lg flex flex-col z-20 min-h-0 overflow-hidden md:h-[600px]" style={{height: 'auto'}}>
-            <div className="overflow-x-auto">
-              <Filters
-                search={search}
-                setSearch={setSearch}
-                distance={distance}
-                setDistance={setDistance}
-                surgeon={surgeon}
-                setSurgeon={setSurgeon}
-                service={service}
-                setService={setService}
-                surgeons={surgeons}
-                services={services}
-                distances={distanceOptions}
-                onClear={handleClearFilters}
-                minRating={minRating}
-                setMinRating={setMinRating}
-                verifiedOnly={verifiedOnly}
-                setVerifiedOnly={setVerifiedOnly}
-                operationalOnly={operationalOnly}
-                setOperationalOnly={setOperationalOnly}
-              />
-            </div>
-            <div className="flex-1 overflow-y-auto px-2 pb-4 min-h-0">
-              {locationError && (
-                <div className="text-center text-red-500 py-2 font-medium">
-                  {locationError}
-                </div>
-              )}
-              <div className="text-xs text-slate-500 mb-2 font-medium">
-                {visibleClinics.length} Results
-              </div>
-              {/* Recently Viewed Section */}
-{recentViews.length > 0 && search.trim() === "" && (
-  <div className="mb-4">
-    <h3 className="font-semibold text-slate-700 mb-2">Recently Viewed</h3>
-    <div className="space-y-2">
-      {recentViews.map((clinic) => (
-        <div key={clinic.id}>
+      <div className="flex justify-between items-center mb-2">
+        <span className="font-semibold text-slate-500">
+          Premium Clinics (Unlock to view details)
+        </span>
+        <button className="bg-gradient-to-r from-yellow-400 to-yellow-600 text-white px-4 py-2 rounded-lg font-bold shadow hover:from-yellow-500 hover:to-yellow-700 transition">
+          Upgrade to Premium
+        </button>
+      </div>
+      {blurredClinics.map((clinic) => (
+        <div key={clinic.id} style={{ filter: 'blur(4px)', pointerEvents: 'none' }}>
           <ClinicCard
-            clinic={clinic}
+            clinic={{ ...clinic, distance: clinic.calculatedDistance != null ? `${clinic.calculatedDistance.toFixed(2)} KM` : "-" }}
             selected={false}
-            onClick={() => {
-              setSelectedClinicId(clinic.id);
-              if (isMobile) setShowDropdownMap(true);
-              navigate(`/clinic/${clinic.id}`);
-            }}
+            onClick={() => {}}
+            locked={true}
           />
         </div>
       ))}
+    </>
+  )}
+
+  {/* --- No clinics found --- (only show if both lists are empty) */}
+  {!loading && visibleClinics.length === 0 && blurredClinics.length === 0 && !error && (
+    <div className="text-center text-slate-400 py-8">
+      No clinics found. Try increasing your search area or removing some filters.
     </div>
-  </div>
-)}
-              {clinicsToShow.length === 0 && (
-                <div className="text-center text-slate-400 py-8">No clinics found. Try increasing your search area or removing some filters.</div>
-              )}
-              {/* Blurred clinics first */}
-              {blurredClinics.length > 0 && (
-                <>
-                  <div className="flex justify-between items-center mb-2">
-                    <span className="font-semibold text-slate-500">Premium Clinics (Unlock to view details)</span>
-                    <button className="bg-gradient-to-r from-yellow-400 to-yellow-600 text-white px-4 py-2 rounded-lg font-bold shadow hover:from-yellow-500 hover:to-yellow-700 transition">Upgrade to Premium</button>
-                  </div>
-                  {blurredClinics.map((clinic) => (
-                    <div key={clinic.id} style={{ filter: 'blur(4px)', pointerEvents: 'none' }}>
-                      <ClinicCard
-                        clinic={{ ...clinic, distance: clinic.calculatedDistance != null ? `${clinic.calculatedDistance.toFixed(2)} KM` : "-" }}
-                        selected={false}
-                        onClick={() => {}}
-                        locked={true}
-                      />
-                    </div>
-                  ))}
-                </>
-              )}
-              {/* Then non-blurred clinics */}
-              {visibleClinics.map((clinic) => (
-                <div key={clinic.id}>
-                  <ClinicCard
-                    clinic={{ ...clinic, distance: clinic.calculatedDistance != null ? `${clinic.calculatedDistance.toFixed(2)} KM` : "-" }}
-                    selected={clinic.id === selectedClinicId}
-                    onClick={() => {
-                      setSelectedClinicId(clinic.id);
-                      if (isMobile) setShowDropdownMap(true);
-                    }}
-                    locked={false}
-                  />
-                  {/* Dropdown map for mobile */}
-                  {isMobile && showDropdownMap && clinic.id === selectedClinicId && (
-                    <div className="transition-all duration-300 overflow-hidden rounded-lg border shadow mt-2" style={{ maxHeight: '350px' }}>
-                      <ClinicMap
-                        clinics={[clinic]}
-                        selectedClinicId={clinic.id}
-                        onMarkerClick={() => {}}
-                        blurredClinicIds={[]}
-                      />
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-            {/* Mobile: Toggle Map Button */}
-            {isMobile && (
-              <button
-                className="fixed bottom-4 right-4 z-50 bg-blue-600 text-white px-6 py-3 rounded-full shadow-lg md:hidden"
-                onClick={() => setShowMobileMap((v) => !v)}
-              >
-                {showMobileMap ? 'Hide Map' : 'Show Map'}
-              </button>
-            )}
-          </div>
-          {/* Right: Map */}
-          {(!isMobile || showMobileMap) && (
-            <div className="flex-1 w-full h-[350px] md:h-[600px] z-0 min-h-0 mt-4 md:mt-0 md:ml-4">
-              <ClinicMap
-                clinics={clinicsForMap}
-                selectedClinicId={selectedClinicId}
-                onMarkerClick={setSelectedClinicId}
-                blurredClinicIds={[]}
-                center={mapCenter}
-              />
-            </div>
+  )}
+</div>
+          {/* Mobile: Toggle Map Button */}
+          {isMobile && (
+            <button
+              className="fixed bottom-4 right-4 z-50 bg-blue-600 text-white px-6 py-3 rounded-full shadow-lg md:hidden"
+              onClick={() => setShowMobileMap((v) => !v)}
+            >
+              {showMobileMap ? 'Hide Map' : 'Show Map'}
+            </button>
           )}
         </div>
-      </main>
-    </>
-  );
+        {/* Right: Map */}
+        {(!isMobile || showMobileMap) && (
+          <div className="flex-1 w-full h-[350px] md:h-[600px] z-0 min-h-0 mt-4 md:mt-0 md:ml-4">
+            <ClinicMap
+              clinics={clinicsForMap}
+              selectedClinicId={selectedClinicId}
+              onMarkerClick={setSelectedClinicId}
+              blurredClinicIds={[]}
+              center={mapCenter}
+            />
+          </div>
+        )}
+      </div>
+    </main>
+  </>
+);
 };
 
 export default HomePage;

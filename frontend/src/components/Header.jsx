@@ -4,6 +4,7 @@ import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from '../context/AuthContext';
 import { getApiUrl } from '../utils/api';
 import { fetchWithAuth } from '../utils/api';
+import { getAuth } from "firebase/auth";
 
 function getUserName() {
   const user = JSON.parse(localStorage.getItem("user"));
@@ -30,13 +31,37 @@ const Header = () => {
   const [showDropdown, setShowDropdown] = React.useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
   React.useEffect(() => {
-    if (user?.token) {
-      fetchWithAuth(`${getApiUrl()}/user/notifications`)
-        .then(res => res.ok ? res.json() : [])
-        .then(setNotifications)
-        .catch(() => setNotifications([]));
+  const authUser = getAuth().currentUser;
+  if (!authUser) {
+    console.debug("Header: No user logged in → skip fetching");
+    return;
+  }
+
+  let isMounted = true;
+
+  const fetchData = async () => {
+    try {
+      const token = await authUser.getIdToken();
+      console.debug("Header: Auth token present:", !!token);
+
+      const res = await fetchWithAuth(`${getApiUrl()}/user/notifications`);
+      if (!isMounted) return;
+
+      if (res.ok) {
+        const data = await res.json();
+        setNotifications(data);
+      } else {
+        setNotifications([]);
+      }
+    } catch (err) {
+      console.warn("Header notifications fetch failed:", err);
+      if (isMounted) setNotifications([]);
     }
-  }, [user]);
+  };
+
+  fetchData();
+  return () => { isMounted = false; };
+}, [user]);
   const unreadCount = notifications.filter(n => !n.read).length;
   const handleDropdown = () => setShowDropdown(d => !d);
   const handleMarkRead = async (id) => {

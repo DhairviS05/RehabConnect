@@ -26,6 +26,12 @@ try {
     credential: admin.credential.cert(serviceAccount)
   });
   db = admin.firestore();
+  db.collection('clinics').limit(1).get().then(
+  snap => console.log("Firestore connected, clinics count:", snap.size)
+).catch(
+  err => console.error("Firestore connection error", err)
+);
+
   // Test Firestore connection
   db.collection('test').doc('test').get()
     .then(() => {
@@ -248,7 +254,7 @@ app.get('/api/test', (req, res) => {
     if (parts.includes(lowerPlace)) return true;
   }
   return false;
-} */
+} 
 
 app.get('/api/clinics', async (req, res) => {
   const { place } = req.query;
@@ -262,16 +268,44 @@ app.get('/api/clinics', async (req, res) => {
     } else {
       // Firestore
       const clinicsSnapshot = await db.collection('clinics').get();
-      clinicsSnapshot.forEach(doc => clinics.push({ id: doc.id, ...doc.data() }));
-    }
-    console.log("🔥 Clinics in database:", clinics.map(c => c.location));
-    console.log("🔍 Search query:", place);
+      console.log("🔥 Firestore count:", clinicsSnapshot.size);
+      clinics = clinicsSnapshot.docs.map(doc => {
+    const clinic = { id: doc.id, ...doc.data() };
+    console.log("🔥 FULL CLINIC OBJECT:", clinic);  // <-- PRINT EVERYTHING
+    return clinic;
+  });
+}
+console.log("🔍 Search query:", place);
     // Filter by place (partial + flexible match)
 if (place) {
   const normalized = place.toLowerCase().trim();
+
   clinics = clinics.filter(c => {
     const loc = c.location?.toLowerCase() || "";
-    return loc.includes(normalized); // ✅ partial match (better UX)
+    const addr = c.address?.toLowerCase() || "";
+    const pin = String(c.pincode || "").toLowerCase();
+    const name = c.name?.toLowerCase() || "";
+
+    const city = c.city?.toLowerCase() || "";
+    const district = c.district?.toLowerCase() || "";
+    const area = c.area?.toLowerCase() || "";
+    const fullAddress = c.fullAddress?.toLowerCase() || "";
+
+    // Extract state from address
+    const state = c.address?.split(',').pop()?.toLowerCase() || "";
+
+    return (
+      loc.includes(normalized) ||
+      addr.includes(normalized) ||
+      pin.includes(normalized) ||
+      name.includes(normalized) ||
+
+      city.includes(normalized) ||
+      district.includes(normalized) ||
+      area.includes(normalized) ||
+      fullAddress.includes(normalized) ||
+      state.includes(normalized)
+    );
   });
 }
 console.log("✅ Clinics after filtering:", clinics.length);
@@ -298,12 +332,73 @@ console.log("✅ Clinics after filtering:", clinics.length);
   return bRating - aRating;
 });
 
+clinics = clinics.map((c, idx) => {
+  const normalized = { ...c };
+  // prefer existing string id, otherwise use _id, numericId, or generate local id
+  if (normalized.id === undefined || normalized.id === null) {
+    normalized.id = normalized._id ?? (normalized.numericId !== undefined ? String(normalized.numericId) : `local-${idx}`);
+  } else {
+    normalized.id = String(normalized.id);
+  }
+  if (normalized.numericId === undefined && /^\d+$/.test(String(normalized.id))) {
+    normalized.numericId = parseInt(normalized.id, 10);
+  }
+  // ensure _id is string if present
+  if (normalized._id !== undefined && normalized._id !== null) normalized._id = String(normalized._id);
+  return normalized;
+});
+
 res.json(clinics);
 
   } catch (error) {
     console.error('Error in /api/clinics:', error);
     res.json([]);
   }
+}); */
+
+app.get('/api/clinics', (req, res) => {
+  const { place } = req.query;
+  let clinics = localClinics;
+
+  // 1. Insert the normalization function just above or outside this endpoint
+  function normalizeClinic(c) {
+    return {
+      id: c.id,
+      name: c.name,
+      lat: c.lat,
+      long: c.long,
+      address: c.address ?? c.location ?? "",
+      pincode: c.pincode ?? "",
+      phone: c.phone ?? "",
+      email: c.email ?? "",
+      website: c.website ?? "",
+      services: c.services ?? [],
+      verified: c.verified ?? false,
+      surgeon: c.surgeon ?? "",
+      image: c.image ?? "",
+      rating: c.rating ?? null,
+      distance: c.distance ?? null,
+      timings: c.timings ?? "",
+      noOfReviews: c.noOfReviews ?? 0,
+      gmapLink: c.gmaplink ?? c.gMapLink ?? ""
+    };
+  }
+
+  // 2. Normalize ALL clinics before filtering
+  clinics = clinics.map(normalizeClinic);
+
+  // 3. Your place filtering, now using normalized fields!
+  if (place) {
+    const normalized = place.toLowerCase().trim();
+    clinics = clinics.filter(c => 
+      c.address.toLowerCase().includes(normalized) ||
+      c.name.toLowerCase().includes(normalized) ||
+      String(c.pincode).toLowerCase() === normalized
+    );
+  }
+
+  // 4. Respond
+  res.json(clinics);
 });
 
 // Public route - Get single clinic details (no auth)
@@ -314,17 +409,35 @@ app.get('/api/clinics/:id', async (req, res) => {
     // If Firestore is not available, return clinic from localClinics
     if (!firestoreAvailable || !db) {
       console.log('Firestore unavailable — searching localClinics for id:', reqId);
-      const clinic = localClinics.find(c =>
-        String(c.id) === String(reqId) ||
-        String(c.numericId) === String(reqId) ||
-        (c._id && String(c._id) === String(reqId))
-      );
-      if (!clinic) {
-        console.log('Clinic not found in localClinics for id:', reqId);
-        return res.status(404).json({ error: 'Clinic not found' });
-      }
-      return res.json(clinic);
+      console.log('FIRESTORE NOT AVAILABLE');
+
+  // Prepare a normalized local list for matching
+  const normalized = localClinics.map((c,i) => {
+    const copy = { ...c };
+    if (copy.id === undefined || copy.id === null) {
+      copy.id = copy._id ?? (copy.numericId !== undefined ? String(copy.numericId) : `local-${i}`);
+    } else {
+      copy.id = String(copy.id);
     }
+    if (copy._id !== undefined && copy._id !== null) copy._id = String(copy._id);
+    return copy;
+  });
+
+  const clinic = normalized.find(c =>
+    String(c.id) === String(reqId) ||
+    String(c.numericId) === String(reqId) ||
+    (c._id && String(c._id) === String(reqId)) ||
+    // also allow matching by name slug (e.g. /clinic/rehab-hope-clinic)
+    (c.name && c.name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9\-]/g, '') === String(reqId).toLowerCase())
+  );
+
+  if (!clinic) {
+    console.log('Clinic not found in localClinics for id:', reqId);
+    return res.status(404).json({ error: 'Clinic not found' });
+  }
+
+  return res.json(clinic);
+}
 
     // Normal Firestore flow
     const clinicDoc = await db.collection('clinics').doc(reqId).get();
@@ -339,7 +452,7 @@ app.get('/api/clinics/:id', async (req, res) => {
 });
 
 // Reviews endpoints
-app.get('/api/clinics/:id/reviews', async (req, res) => {
+/* app.get('/api/clinics/:id/reviews', async (req, res) => {
   try {
     const reviewsSnap = await db.collection('clinics').doc(req.params.id).collection('reviews').orderBy('createdAt', 'desc').get();
     const reviews = [];
@@ -350,7 +463,32 @@ app.get('/api/clinics/:id/reviews', async (req, res) => {
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch reviews' });
   }
+}); */
+
+// Reviews endpoints (safe fallback when Firestore unavailable)
+app.get('/api/clinics/:id/reviews', async (req, res) => {
+  try {
+    if (!firestoreAvailable || !db) {
+      console.log('Firestore unavailable — returning empty reviews for clinic:', req.params.id);
+      return res.json([]);
+    }
+
+    const reviewsSnap = await db
+      .collection('clinics')
+      .doc(req.params.id)
+      .collection('reviews')
+      .orderBy('createdAt', 'desc')
+      .get();
+
+    const reviews = [];
+    reviewsSnap.forEach(doc => reviews.push({ id: doc.id, ...doc.data() }));
+    res.json(reviews);
+  } catch (error) {
+    console.error('Error in /api/clinics/:id/reviews:', error);
+    res.status(500).json({ error: 'Failed to fetch reviews' });
+  }
 });
+
 
 app.post('/api/clinics/:id/reviews', verifyFirebaseToken, async (req, res) => {
   try {
@@ -581,7 +719,7 @@ app.post('/api/clinics/bulk', verifyFirebaseTokenOrAdminEmail, verifyAdmin, asyn
 });
 
 // User routes
-app.post('/api/user/history', verifyFirebaseToken, async (req, res) => {
+/* app.post('/api/user/history', verifyFirebaseToken, async (req, res) => {
   try {
     const { clinicId } = req.body;
     const userDoc = db.collection('users').doc(req.user.uid);
@@ -620,6 +758,17 @@ app.get('/api/user/history', verifyFirebaseToken, async (req, res) => {
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch history' });
   }
+}); */
+
+// POST: stub so user history save doesn't error
+app.post('/api/user/history', (req, res) => {
+  // No Firestore, just pretend history was saved
+  res.json({ success: true });
+});
+
+// GET: stub to always return an empty history array, so frontend doesn't crash
+app.get('/api/user/history', (req, res) => {
+  res.json([]);
 });
 
 // User profile endpoints

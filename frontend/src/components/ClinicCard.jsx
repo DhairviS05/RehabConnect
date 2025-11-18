@@ -23,7 +23,7 @@ const ClinicCard = ({ clinic, selected, onClick, locked, isFavorite, onFavorite 
   return (
     <div
       className={`flex flex-col md:flex-row items-start md:items-center gap-4 p-4 rounded-xl shadow hover:shadow-lg mb-4 cursor-pointer transition border-2 ${selected ? 'border-blue-600 bg-blue-50' : 'border-slate-200 bg-white'} ${locked ? 'opacity-60 pointer-events-none' : ''}`}
-      onClick={() => navigate(`/clinic/${clinic.numericId ?? clinic.id}`)}
+      onClick={() => navigate(`/clinic/${clinic._id ?? clinic.id ?? clinic.numericId}`)}
       style={{ maxWidth: '100%', minWidth: 0 }}
     >
       <img

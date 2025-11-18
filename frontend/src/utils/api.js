@@ -51,12 +51,23 @@ export async function fetchClinics(location = "") {
 
 // Helper to always include token if logged in
 export async function fetchWithAuth(url, options = {}) {
+  const auth = getAuth();
+  const current = auth.currentUser;
+  if (!current) {
+    // No logged-in Firebase user — don't make the request
+    throw new Error('NoAuth: no firebase user present');
+  }
+
   let token = null;
   try {
-    token = await getAuth().currentUser?.getIdToken();
-  } catch {}
-  options.headers = options.headers || {};
-  if (token) options.headers['Authorization'] = `Bearer ${token}`;
+    token = await current.getIdToken();
+  } catch (err) {
+    throw new Error('NoAuth: failed to obtain ID token');
+  }
+
+  options = { ...options };
+  options.headers = { ...(options.headers || {}), Authorization: `Bearer ${token}` };
+
   return fetch(url, options);
 }
 
